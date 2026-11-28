@@ -1,6 +1,11 @@
 (() => {
   "use strict";
 
+  if (!window.REI || !Array.isArray(window.REI.produtos) || !Array.isArray(window.REI.categorias)) {
+    document.body.innerHTML = '<main style="padding:2rem;font-family:sans-serif"><h1>Não foi possível carregar o catálogo.</h1><p>Atualize a página ou tente novamente mais tarde.</p></main>';
+    return;
+  }
+
   const { whatsapp, categorias, produtos } = window.REI;
   const PAGE_SIZE = 12;
   const CART_KEY = "rei-cart-v2";
@@ -9,6 +14,26 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const money = value => Number(value).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+
+  const THEME_KEY = "rei-theme";
+  function applyTheme(theme) {
+    const dark = theme === "dark";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.setAttribute("content", dark ? "#111519" : "#c62828");
+    const toggle = $("#themeToggle");
+    if (toggle) {
+      toggle.setAttribute("aria-label", dark ? "Ativar tema claro" : "Ativar tema escuro");
+      toggle.setAttribute("aria-pressed", String(dark));
+      $(".theme-icon", toggle).textContent = dark ? "☀" : "☾";
+    }
+  }
+  applyTheme(document.documentElement.dataset.theme);
+  $("#themeToggle").addEventListener("click", () => {
+    const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(theme);
+    try { localStorage.setItem(THEME_KEY, theme); } catch { /* tema continua ativo nesta sessão */ }
+  });
 
   const categoryName = Object.fromEntries(categorias.map(c => [c.slug, c.nome]));
   const byId = new Map(produtos.map(p => [p.id, p]));
@@ -122,6 +147,7 @@
 
   /* ---------- carrinho ---------- */
   function addToCart(product, quantity = 1) {
+    if (!product || product.estoque <= 0) return showToast("Este produto está indisponível.");
     const item = state.cart.find(entry => entry.id === product.id);
     const next = (item?.quantidade || 0) + quantity;
     if (next > product.estoque) return showToast("A quantidade escolhida excede o estoque disponível.");
@@ -139,6 +165,8 @@
     const total = lines.reduce((sum, l) => sum + l.product.preco * l.quantidade, 0);
     $("#cartCount").textContent = count;
     $("#cartTotal").textContent = money(total);
+    $("#mobileCartTotal").textContent = money(total);
+    $("#mobileCart").hidden = count === 0;
     $("#cartItems").innerHTML = lines.length ? lines.map(({ product, quantidade }) => `
       <article class="cart-item">
         <img src="${escapeHTML(product.imagem)}" alt="" loading="lazy">
@@ -157,6 +185,7 @@
     $("#cartOverlay").classList.add("open");
     $("#cartOverlay").setAttribute("aria-hidden", "false");
     document.body.classList.add("no-scroll");
+    setTimeout(() => $("#closeCart").focus(), 0);
   }
   function closeCart() {
     $("#cartOverlay").classList.remove("open");
@@ -183,6 +212,7 @@
       ${stock > 0 ? `<div class="detail-add"><label for="detailQuantity">Quantidade</label><input class="field" id="detailQuantity" type="number" min="1" max="${stock}" value="1"><button class="button button-primary" id="detailAdd" data-id="${product.id}">Adicionar</button></div>` : ""}`;
     $("#productModal").classList.add("open");
     document.body.classList.add("no-scroll");
+    requestAnimationFrame(() => $("#closeProduct").focus());
     $("#closeProduct").addEventListener("click", closeProduct);
   }
 
@@ -224,6 +254,7 @@
     let nextOpen = "";
     if (!open) {
       if (day >= 1 && day <= 5 && minutes < 480) nextOpen = "Abre hoje às 8h.";
+      else if (day === 6 && minutes < 480) nextOpen = "Abre hoje às 8h.";
       else if (day >= 1 && day <= 4) nextOpen = "Abre amanhã às 8h.";
       else if (day === 5) nextOpen = "Abre sábado às 8h.";
       else nextOpen = "Abre segunda-feira às 8h.";
@@ -257,6 +288,7 @@
   });
 
   $("#openCart").addEventListener("click", openCart);
+  $("#mobileCart").addEventListener("click", openCart);
   $("#closeCart").addEventListener("click", closeCart);
   $("#cartOverlay").addEventListener("click", event => { if (event.target.id === "cartOverlay") closeCart(); });
   $("#productModal").addEventListener("click", event => { if (event.target.id === "productModal") closeProduct(); });
@@ -322,16 +354,13 @@
     if (!state.cart.length) return showToast("Adicione produtos ao pedido antes de continuar.");
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
-    const nome = data.nome.trim();
-    const telefone = data.telefone.trim();
+    const nome = String(data.nome || "").trim();
+    const telefone = String(data.telefone || "").trim();
     if (!nome || telefone.replace(/\D/g, "").length < 10) return showToast("Informe seu nome e um telefone com DDD.");
-    const link = buildWhatsAppLink({ nome, telefone, observacoes: (data.observacoes || "").trim() });
-    state.cart = [];
-    persistCart();
-    form.reset();
+    const link = buildWhatsAppLink({ nome, telefone, observacoes: String(data.observacoes || "").trim() });
     closeCart();
     showToast("Abrindo o WhatsApp para enviar seu pedido...");
-    window.location.href = link;
+    window.open(link, "_blank", "noopener,noreferrer");
   });
 
   document.addEventListener("keydown", event => {
